@@ -86,12 +86,102 @@ test('workspace draft validates sample membership', () => {
   const manuscript = new Manuscript(sample);
   assert.equal(shelf.read(sample).ok, false);
   manuscript.select('map');
-  assert.equal(shelf.write(manuscript, '可回读\n的新工作稿').ok, true);
+  manuscript.commit('可回读\n的新工作稿', 'input', { start: 0, end: 0 });
+  assert.equal(shelf.write(manuscript).ok, true);
   const read = shelf.read(sample);
   assert.equal(read.active, 'map');
   assert.equal(read.manuscript.sections[1].text, '可回读\n的新工作稿');
+  assert.deepEqual(read.clips, []);
+  assert.deepEqual(read.approvals, []);
+  assert.equal(read.range, null);
   store.set(shelf.key('short'), '{"schema":1,"id":"short","sections":[]}');
   assert.equal(shelf.read(sample).ok, false);
+});
+
+test('draft persists only confirmed manuscript text and keeps the unconfirmed candidate out', () => {
+  const store = new Map();
+  const shelf = new DraftShelf({
+    getItem: (key) => store.get(key),
+    setItem: (key, value) => store.set(key, value)
+  });
+  const manuscript = new Manuscript(loadExample('short'));
+  const confirmed = manuscript.active.text;
+  // 编辑台里含有尚未确认的候选，但手稿本身只持有已确认文字
+  const editorText = '仅停留候选' + confirmed;
+  assert.equal(shelf.write(manuscript, { range: { start: 2, end: 2 } }).ok, true);
+  const read = shelf.read(loadExample('short'));
+  assert.equal(read.ok, true);
+  const savedActive = read.manuscript.sections[0];
+  assert.equal(savedActive.text, confirmed);
+  assert.equal(savedActive.text.startsWith('仅停留候选'), false);
+  assert.notEqual(savedActive.text, editorText);
+  assert.deepEqual(read.range, { start: 2, end: 2 });
+});
+
+test('draft round-trips clips and marks selections that no longer match for review', () => {
+  const store = new Map();
+  const shelf = new DraftShelf({
+    getItem: (key) => store.get(key),
+    setItem: (key, value) => store.set(key, value)
+  });
+  const sample = loadExample('short');
+  const manuscript = new Manuscript(sample);
+  const clips = new ProofClips();
+  const active = manuscript.active;
+  const clip = clips.collect(active, active.text, { start: 0, end: 2 });
+  assert.equal(shelf.write(manuscript, {
+    clips: clips.snapshot(),
+    approvals: new ProofApprovals().approve(manuscript, [active]),
+    range: { start: 1, end: 1 }
+  }).ok, true);
+
+  const reopened = shelf.read(sample);
+  assert.equal(reopened.clips.length, 1);
+  assert.equal(reopened.clips[0].text, clip.text);
+  assert.equal(reopened.clips[0].section, clip.section);
+  assert.equal(reopened.approvals.length, 1);
+  assert.equal(reopened.approvals[0].section, active.id);
+
+  const restoredClips = new ProofClips();
+  restoredClips.restore(reopened.clips);
+  const restoredManuscript = new Manuscript(reopened.manuscript);
+  const stillMatches = restoredClips.evidence(restoredManuscript)[0];
+  assert.equal(stillMatches.matches, true);
+  assert.equal(restoredClips.locate(restoredManuscript, clip).range.start, 0);
+
+  // 正式修订改动后，原选区对不上，节选保留为待复核
+  restoredManuscript.commit('改了开头的文字。', 'input', { start: 0, end: 2 });
+  const stale = restoredClips.evidence(restoredManuscript)[0];
+  assert.equal(stale.matches, false);
+  assert.equal(restoredClips.locate(restoredManuscript, clip).matches, false);
+});
+
+test('draft shelf still opens legacy schema 1 working drafts', () => {
+  const store = new Map();
+  const shelf = new DraftShelf({
+    getItem: (key) => store.get(key),
+    setItem: (key, value) => store.set(key, value)
+  });
+  const sample = loadExample('short');
+  const legacy = {
+    schema: 1,
+    id: sample.id,
+    active: sample.sections[1].id,
+    savedAt: '2026-01-01T00:00:00.000Z',
+    sections: sample.sections.map((section, index) => ({
+      id: section.id,
+      revision: section.revision,
+      text: index === 1 ? '旧工作稿正文' : section.text
+    }))
+  };
+  store.set(shelf.key(sample.id), JSON.stringify(legacy));
+  const read = shelf.read(sample);
+  assert.equal(read.ok, true);
+  assert.equal(read.active, 'map');
+  assert.equal(read.manuscript.sections[1].text, '旧工作稿正文');
+  assert.deepEqual(read.clips, []);
+  assert.deepEqual(read.approvals, []);
+  assert.equal(read.range, null);
 });
 
 test('comparison pairs complete sequences and handles missing timing', () => {

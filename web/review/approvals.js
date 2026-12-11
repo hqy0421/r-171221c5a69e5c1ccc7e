@@ -35,4 +35,18 @@ export class ProofApprovals {
       };
     });
   }
+
+  snapshot() {
+    return [...this.#records.values()].map((entry) => ({ ...entry }));
+  }
+
+  restore(entries, documentId) {
+    this.#records.clear();
+    this.#serial = 0;
+    for (const entry of entries) {
+      const restored = Object.freeze({ ...entry, document: documentId });
+      this.#records.set(restored.section, restored);
+      this.#serial = Math.max(this.#serial, restored.ordinal);
+    }
+  }
 }

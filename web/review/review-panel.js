@@ -6,7 +6,11 @@ function clipRow(entry) {
     attrs: { 'data-open-clip': entry.id, type: 'button' }
   }, [
     node('strong', { text: entry.text }),
-    node('small', { text: entry.title + ' · 修订 ' + entry.revision + ' · 第 ' + entry.line + ' 行' })
+    node('small', { text: entry.title + ' · 修订 ' + entry.revision + ' · 第 ' + entry.line + ' 行' }),
+    node('small', {
+      className: entry.matches ? '' : 'warning',
+      text: entry.matches ? '原选区相符' : '原选区对不上 · 待复核'
+    })
   ]);
   const remove = button('remove-' + entry.id, '移除');
   remove.dataset.removeClip = entry.id;
@@ -64,7 +68,12 @@ export class ReviewPanel {
     const open = event.target.closest('[data-open-clip]');
     const clip = open && data.clips.get(open.dataset.openClip);
     if (!clip) return;
-    this.#jump(clip.section, { start: clip.from, end: clip.to });
+    const located = data.clips.locate(data.manuscript, clip);
+    if (!located.matches) {
+      this.feedback('节选原选区与正式修订对不上，保留待复核；编辑台仍在当前阅读位置。');
+      return;
+    }
+    this.#jump(clip.section, located.range);
     this.feedback('已打开节选位置');
   }
 
@@ -94,7 +103,7 @@ export class ReviewPanel {
     if (!data.manuscript) return;
     const active = data.manuscript.active;
     replaceList(this.#ui.approvals, data.approvals.list(data.manuscript), signRow, '暂无核样记录。');
-    replaceList(this.#ui.clips, data.clips.list(), clipRow, '暂无节选。');
+    replaceList(this.#ui.clips, data.clips.evidence(data.manuscript), clipRow, '暂无节选。');
     replaceList(this.#ui.annotations, data.margins.forSection(active.id),
       (entry) => annotationRow(entry, data.margins.locate(entry, active)), '本节暂无眉注。');
   }

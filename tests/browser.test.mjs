@@ -75,3 +75,73 @@ test('selected sample accepts ordinary edits and stores them across reuse', asyn
     await page.close();
   }
 });
+
+test('a hover-only candidate is not saved into the working draft body', async () => {
+  const page = await chromium.page(server.url);
+  try {
+    const original = await page.evaluate(selectText(0));
+    await page.compose('仅停留候选');
+    await page.until('document.querySelector(".proof-candidate")?.textContent === "仅停留候选"');
+    assert.equal(await page.evaluate('document.querySelector("#editor").value'), '仅停留候选' + original);
+    await page.click('#save-draft');
+    await page.click('#reset-sample');
+    await page.click('#open-draft');
+    await page.until('document.querySelector("#editor")?.value');
+    const reopened = await page.evaluate('document.querySelector("#editor").value');
+    assert.equal(reopened, original);
+    assert.equal(reopened.includes('仅停留候选'), false);
+    assert.equal(await page.evaluate('document.querySelector("#floating-candidate").hidden'), true);
+  } finally {
+    await page.close();
+  }
+});
+
+test('saved clips reopen with their excerpt and source, and stale selections stay pending review', async () => {
+  const page = await chromium.page(server.url);
+  try {
+    await page.evaluate(selectText(0, 2));
+    assert.equal(await page.evaluate('document.querySelector("#editor").value.slice(0, 2)'), '春潮');
+    await page.click('#save-clip');
+    await page.until('document.querySelector("[data-open-clip] strong")?.textContent === "春潮"');
+    assert.match(await page.evaluate('document.querySelector("[data-open-clip] small:last-child").textContent'), /原选区相符/);
+    await page.evaluate(selectText(0));
+    await page.insert('定稿改动');
+    await page.until('document.querySelector("#formal-proof .proof-line").textContent.startsWith("定稿改动")');
+    await page.click('#save-draft');
+    await page.click('#reset-sample');
+    await page.click('#open-draft');
+    await page.until('document.querySelector("[data-open-clip] strong")?.textContent === "春潮"');
+    const row = await page.evaluate('(() => {const host = document.querySelector("[data-open-clip]"); return {text: host.querySelector("strong").textContent, meta: host.querySelector("small").textContent, state: host.querySelector("small:last-child").textContent};})()');
+    assert.equal(row.text, '春潮');
+    assert.match(row.meta, /夜间校读/);
+    assert.match(row.state, /待复核/);
+    const before = await page.evaluate('({start: document.querySelector("#editor").selectionStart, value: document.querySelector("#editor").value})');
+    await page.click('[data-open-clip]');
+    const after = await page.evaluate('({start: document.querySelector("#editor").selectionStart, value: document.querySelector("#editor").value, message: document.querySelector("#review-status").textContent})');
+    assert.equal(after.value, before.value);
+    assert.equal(after.start, before.start);
+    assert.match(after.message, /待复核/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('a matching clip opens the original selection and the draft restores the reading position', async () => {
+  const page = await chromium.page(server.url);
+  try {
+    await page.evaluate(selectText(0, 2));
+    await page.click('#save-clip');
+    await page.until('document.querySelector("[data-open-clip]")');
+    await page.evaluate(selectText(5, 5));
+    await page.click('#save-draft');
+    await page.click('#reset-sample');
+    await page.click('#open-draft');
+    await page.until('document.querySelector("[data-open-clip]")');
+    assert.deepEqual(await page.evaluate('({start: document.querySelector("#editor").selectionStart, end: document.querySelector("#editor").selectionEnd})'), { start: 5, end: 5 });
+    await page.click('[data-open-clip]');
+    await page.until('document.querySelector("#review-status").textContent.includes("已打开节选位置")');
+    assert.deepEqual(await page.evaluate('({start: document.querySelector("#editor").selectionStart, end: document.querySelector("#editor").selectionEnd})'), { start: 0, end: 2 });
+  } finally {
+    await page.close();
+  }
+});

@@ -2,6 +2,7 @@ import { loadExample } from '../samples/manuscripts.js';
 import { Manuscript } from '../document/manuscript.js';
 import { EditHistory } from '../document/history.js';
 import { Marginalia } from '../document/annotations.js';
+import { rangeWithin } from '../document/text.js';
 import { ProofApprovals } from '../review/approvals.js';
 import { ProofClips, copyExcerpt } from '../review/clips.js';
 import { DraftShelf } from '../review/drafts.js';
@@ -61,18 +62,24 @@ export class Workspace {
     this.open(example, null, '已打开合成样稿。');
   }
 
-  open(example, active, message) {
+  open(example, active, message, restore = null) {
     const manuscript = new Manuscript(example);
     if (active) manuscript.select(active);
+    const clips = new ProofClips();
+    const approvals = new ProofApprovals();
+    if (restore) {
+      clips.restore(restore.clips || []);
+      approvals.restore(restore.approvals || [], manuscript.id);
+    }
     this.data = {
       manuscript,
       history: new EditHistory(),
-      approvals: new ProofApprovals(),
-      clips: new ProofClips(),
+      approvals,
+      clips,
       margins: new Marginalia()
     };
     this.setWorkspaceStatus(message);
-    this.#onOpen();
+    this.#onOpen(restore?.range || null);
   }
 
   setWorkspaceStatus(message) {
@@ -80,7 +87,14 @@ export class Workspace {
   }
 
   save() {
-    const result = this.#shelf.write(this.manuscript, this.#editor().text);
+    const editor = this.#editor();
+    const active = this.manuscript.active;
+    const bundle = {
+      clips: this.data.clips.snapshot(),
+      approvals: this.data.approvals.snapshot(),
+      range: rangeWithin(active.text, editor.range.start, editor.range.end, editor.range.direction)
+    };
+    const result = this.#shelf.write(this.manuscript, bundle);
     this.setWorkspaceStatus(result.ok ? '工作稿已保存在此浏览器。' : result.reason);
     return result.ok;
   }
@@ -92,7 +106,15 @@ export class Workspace {
       this.setWorkspaceStatus(result.reason);
       return false;
     }
-    this.open(result.manuscript, result.active, '已重开本机工作稿。');
+    const activeSection = result.manuscript.sections.find((section) => section.id === result.active);
+    const range = result.range
+      ? rangeWithin(activeSection.text, result.range.start, result.range.end, result.range.direction)
+      : null;
+    this.open(result.manuscript, result.active, '已重开本机工作稿。', {
+      clips: result.clips,
+      approvals: result.approvals,
+      range
+    });
     return true;
   }
 

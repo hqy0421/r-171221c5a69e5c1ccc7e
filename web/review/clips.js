@@ -36,17 +36,43 @@ export class ProofClips {
     return [...this.#entries.values()].reverse();
   }
 
+  locate(manuscript, clip) {
+    const section = manuscript.find(clip.section);
+    const range = rangeWithin(section.text, clip.from, clip.to);
+    return {
+      section,
+      range,
+      line: section.text.slice(0, range.start).split('\n').length,
+      matches: section.text.slice(range.start, range.end) === clip.text
+    };
+  }
+
   evidence(manuscript) {
     return this.list().map((clip) => {
-      const current = manuscript.find(clip.section);
-      const currentSelection = rangeWithin(current.text, clip.from, clip.to);
+      const located = this.locate(manuscript, clip);
       return {
         ...clip,
-        currentRevision: current.revision,
-        currentText: current.text.slice(currentSelection.start, currentSelection.end),
-        locator: currentSelection
+        currentRevision: located.section.revision,
+        currentText: located.section.text.slice(located.range.start, located.range.end),
+        locator: located.range,
+        matches: located.matches
       };
     });
+  }
+
+  snapshot() {
+    return this.list().reverse().map((clip) => ({ ...clip }));
+  }
+
+  restore(entries) {
+    this.#entries.clear();
+    this.#serial = 0;
+    for (const entry of entries) {
+      const restored = Object.freeze({ ...entry });
+      this.#entries.set(restored.id, restored);
+      const ordinal = Number(String(restored.id).replace(/^clip-/, ''));
+      if (Number.isSafeInteger(ordinal)) this.#serial = Math.max(this.#serial, ordinal);
+    }
   }
 }
 

@@ -55,11 +55,12 @@ function jump(id, range) {
   return ok;
 }
 
-function opened() {
+function opened(restoreRange = null) {
   journal.clear();
   proofs.reset();
   search.clear();
   editing.load();
+  if (restoreRange) editing.select(workspace.manuscript.activeId, restoreRange);
   conductor.reset(() => editing.pending);
   const manuscript = workspace.manuscript;
   proofs.renderFormal(manuscript.sections());
